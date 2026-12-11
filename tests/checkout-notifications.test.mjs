@@ -41,8 +41,8 @@ test('uncertain payment errors prevent duplicate payment advice', () => {
   assert.equal(shouldRecoverCheckout({ statusCode: 503 }), true)
 })
 
-test('checkout notices remain persistent inline state', () => {
+test('checkout status toasts stay visible until dismissed or replaced', () => {
   const notice = createCheckoutNotice('check-phone')
   assert.equal(notice.duration, null)
-  assert.equal(notice.dismissible, false)
+  assert.equal(notice.dismissible, true)
 })
