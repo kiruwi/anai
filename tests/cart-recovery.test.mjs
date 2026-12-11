@@ -26,12 +26,11 @@ test('pending checkout remains actionable with an empty bag and no contact field
     render,
     data: () => ({
       isCartLoaded: true, hasPendingCheckout: true, canResumeCheckout: false, lines: [],
-      paymentNotice: null, pendingReference: 'ANAI-1234567890123-ABCDEF12', isPaymentLoading: false,
+      pendingReference: 'ANAI-1234567890123-ABCDEF12', isPaymentLoading: false,
       checkPendingPayment: () => {},
     }),
     components: {
       NuxtLink: { render: () => Vue.h('a', 'Contact support') },
-      AppNotification: { render: () => null },
     },
   })
   const html = await renderToString(app)

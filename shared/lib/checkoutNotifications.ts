@@ -35,7 +35,7 @@ const persistentNotice = (
   type,
   title,
   message,
-  dismissible: false,
+  dismissible: true,
   duration: null,
 })
 

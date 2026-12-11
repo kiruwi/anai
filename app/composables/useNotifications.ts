@@ -11,6 +11,7 @@ export type AppNotification = {
   title: string
   message?: string
   action?: NotificationAction
+  centered?: boolean
   dismissible?: boolean
   duration?: number | null
 }

@@ -9,9 +9,8 @@
     </div>
 
     <div v-else-if="hasPendingCheckout && !canResumeCheckout" class="checkout-page__pending" aria-live="polite">
-      <AppNotification v-if="paymentNotice" :notification="paymentNotice" inline />
       <p v-if="pendingReference">Order {{ pendingReference }}</p>
-      <p>Your payment is being checked. Please do not submit another payment request.</p>
+      <p>Check the status of this request before trying to pay again.</p>
       <button class="checkout-form__submit" type="button" :disabled="isPaymentLoading" @click="checkPendingPayment">
         {{ isPaymentLoading ? 'Checking payment…' : 'Check payment status' }}
       </button>
@@ -64,12 +63,6 @@
         <p v-else class="checkout-form__pickup-note">
           Select town pickup and we will contact you with collection details after payment.
         </p>
-
-        <AppNotification
-          v-if="paymentNotice"
-          :notification="paymentNotice"
-          inline
-        />
 
         <div class="checkout-form__payment-note">
           <p>
@@ -154,9 +147,8 @@
 </template>
 
 <script setup lang="ts">
-import AppNotification from '../../components/shared/AppNotification.vue'
 import { useCheckoutSession } from '../../composables/useCheckoutSession'
-import type { AppNotification as AppNotificationModel } from '../../composables/useNotifications'
+import type { NotificationInput } from '../../composables/useNotifications'
 import {
   getProductImageUrlForColour,
   getProductColourName,
@@ -173,6 +165,18 @@ import {
 
 const { lines, subtotalKes, clearCart, isLoaded: isCartLoaded } = useCart()
 const router = useRouter()
+const { notify, dismissNotification } = useNotifications()
+const checkoutToastId = 'checkout-payment'
+let checkoutActive = true
+
+const showCheckoutToast = (notice: NotificationInput) => {
+  if (checkoutActive) notify({ ...notice, id: checkoutToastId, centered: true })
+}
+
+onBeforeUnmount(() => {
+  checkoutActive = false
+  dismissNotification(checkoutToastId)
+})
 
 const customer = reactive({
   email: '',
@@ -183,7 +187,6 @@ const customer = reactive({
 const deliveryMethod = ref<'nairobi-delivery' | 'town-pickup'>('nairobi-delivery')
 const isPaymentLoading = ref(false)
 const canResumeCheckout = ref(false)
-const paymentNotice = ref<AppNotificationModel | null>(null)
 const {
   pendingReference, idempotencyKey, hasPendingCheckout,
   persistCheckoutSession, clearCheckoutSession, hydrateCheckoutSession,
@@ -253,13 +256,10 @@ const getLineColourValue = (line: { product: { colours: ProductColour[] }; colou
 
 const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds))
 
-const createCheckoutFormNotice = (title: string, message: string): AppNotificationModel => ({
-  id: `checkout-form-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+const showCheckoutFormError = (title: string, message: string) => showCheckoutToast({
   type: 'error',
   title,
   message,
-  dismissible: false,
-  duration: null,
 })
 
 const getIdempotencyKey = () => {
@@ -286,7 +286,11 @@ const completePayment = async (reference: string) => {
   clearCart()
   clearCheckoutSession()
   await refreshNuxtData('anai-live-inventory-request')
-  await router.push({ path: '/checkout/success', query: { reference } })
+  dismissNotification(checkoutToastId)
+  const navigationFailure = await router.push({ path: '/checkout/success', query: { reference } })
+  if (!navigationFailure) {
+    notify({ type: 'success', title: 'Payment confirmed', message: `Order ${reference}`, centered: true })
+  }
 }
 
 const handlePaymentStatus = async (
@@ -301,14 +305,14 @@ const handlePaymentStatus = async (
   if (payment.status === 'cancelled') {
     await refreshNuxtData('anai-live-inventory-request')
     clearCheckoutSession()
-    paymentNotice.value = createCheckoutNotice('cancelled')
+    showCheckoutToast(createCheckoutNotice('cancelled'))
     return true
   }
 
   if (payment.status === 'failed') {
     await refreshNuxtData('anai-live-inventory-request')
     clearCheckoutSession()
-    paymentNotice.value = createCheckoutNotice('failed')
+    showCheckoutToast(createCheckoutNotice('failed'))
     return true
   }
 
@@ -325,17 +329,15 @@ const waitForPaymentConfirmation = async (reference: string) => {
     }
   }
 
-  paymentNotice.value = createCheckoutNotice('processing', { reference })
+  showCheckoutToast(createCheckoutNotice('processing', { reference }))
   return false
 }
 
 const startPayment = async () => {
-  paymentNotice.value = null
-
   if (hasPendingCheckout.value && !canResumeCheckout.value) return checkPendingPayment()
 
   if (!lines.value.length) {
-    paymentNotice.value = createCheckoutFormNotice(
+    showCheckoutFormError(
       'Your bag is empty',
       'Add an item to your bag before starting payment.',
     )
@@ -343,7 +345,7 @@ const startPayment = async () => {
   }
 
   if (hasMissingSizes.value) {
-    paymentNotice.value = createCheckoutFormNotice(
+    showCheckoutFormError(
       'Select item sizes',
       'Choose a size for every item in your bag before checkout.',
     )
@@ -351,7 +353,7 @@ const startPayment = async () => {
   }
 
   if (hasUnavailableSizes.value) {
-    paymentNotice.value = createCheckoutFormNotice(
+    showCheckoutFormError(
       'Size unavailable',
       'Return to your bag and choose an available size before checkout.',
     )
@@ -362,7 +364,7 @@ const startPayment = async () => {
   canResumeCheckout.value = false
 
   try {
-    paymentNotice.value = createCheckoutNotice('sending')
+    showCheckoutToast(createCheckoutNotice('sending'))
     const payment = await $fetch<CreatePaymentResponse>('/api/checkout/create-payment', {
       method: 'POST',
       body: {
@@ -380,7 +382,7 @@ const startPayment = async () => {
 
     pendingReference.value = payment.reference
     persistCheckoutSession()
-    paymentNotice.value = createCheckoutNotice('check-phone')
+    showCheckoutToast(createCheckoutNotice('check-phone'))
     await waitForPaymentConfirmation(payment.reference)
   } catch (error) {
     const recoveryIsNeeded = shouldRecoverCheckout(error)
@@ -396,9 +398,9 @@ const startPayment = async () => {
           return
         }
 
-        paymentNotice.value = createCheckoutNotice('processing', {
+        showCheckoutToast(createCheckoutNotice('processing', {
           reference: recoveredPayment.reference,
-        })
+        }))
         await waitForPaymentConfirmation(recoveredPayment.reference)
         return
       } catch (recoveryError) {
@@ -407,10 +409,10 @@ const startPayment = async () => {
       }
     }
 
-    paymentNotice.value = mapCheckoutError(error, {
+    showCheckoutToast(mapCheckoutError(error, {
       reference: pendingReference.value,
       paymentMayHaveStarted,
-    })
+    }))
     if (!paymentMayHaveStarted && (!recoveryIsNeeded || getCheckoutErrorStatus(error) === 404)) clearCheckoutSession()
   } finally {
     isPaymentLoading.value = false
@@ -419,7 +421,7 @@ const startPayment = async () => {
 
 const checkPendingPayment = async () => {
   isPaymentLoading.value = true
-  paymentNotice.value = createCheckoutNotice('checking', { reference: pendingReference.value })
+  showCheckoutToast(createCheckoutNotice('checking', { reference: pendingReference.value }))
   try {
     const payment = pendingReference.value
       ? await checkPaymentStatus(pendingReference.value)
@@ -427,12 +429,12 @@ const checkPendingPayment = async () => {
     pendingReference.value = payment.reference
     persistCheckoutSession()
     if (!await handlePaymentStatus(payment, payment.reference)) {
-      paymentNotice.value = createCheckoutNotice('processing', { reference: payment.reference })
+      showCheckoutToast(createCheckoutNotice('processing', { reference: payment.reference }))
     }
   } catch (error) {
     // Reuse the same key if creation never arrived; SQL serializes concurrent retries.
     if (getCheckoutErrorStatus(error) === 404 && !pendingReference.value) canResumeCheckout.value = true
-    paymentNotice.value = mapCheckoutError(error, { reference: pendingReference.value, paymentMayHaveStarted: true })
+    showCheckoutToast(mapCheckoutError(error, { reference: pendingReference.value, paymentMayHaveStarted: true }))
   } finally {
     isPaymentLoading.value = false
   }

@@ -6,7 +6,20 @@
     aria-label="Store notifications"
   >
     <AppNotification
-      v-for="notification in notifications"
+      v-for="notification in cornerNotifications"
+      :key="notification.id"
+      :notification="notification"
+      @dismiss="dismissNotification"
+    />
+  </TransitionGroup>
+  <TransitionGroup
+    name="notification-list"
+    tag="div"
+    class="notification-stack notification-stack--center"
+    aria-label="Centered notifications"
+  >
+    <AppNotification
+      v-for="notification in centeredNotifications"
       :key="notification.id"
       :notification="notification"
       @dismiss="dismissNotification"
@@ -18,6 +31,8 @@
 import AppNotification from './AppNotification.vue'
 
 const { notifications, dismissNotification } = useNotifications()
+const cornerNotifications = computed(() => notifications.value.filter((notification) => !notification.centered))
+const centeredNotifications = computed(() => notifications.value.filter((notification) => notification.centered))
 </script>
 
 <style scoped>
@@ -60,6 +75,15 @@ const { notifications, dismissNotification } = useNotifications()
     left: var(--page-gutter);
     width: auto;
   }
+}
+
+.notification-stack--center {
+  top: 50%;
+  right: auto;
+  left: 50%;
+  z-index: 71;
+  width: min(40rem, calc(100vw - (var(--page-gutter) * 2)));
+  transform: translate(-50%, -50%);
 }
 
 @media (prefers-reduced-motion: reduce) {
