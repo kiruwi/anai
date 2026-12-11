@@ -8,7 +8,7 @@
       <p>Loading your bag…</p>
     </div>
 
-    <div v-else-if="hasPendingCheckout && !canResumeCheckout && !isStartingPayment" class="checkout-page__pending" aria-live="polite">
+    <div v-else-if="showPaymentRecovery" class="checkout-page__pending" aria-live="polite">
       <p v-if="pendingReference">Order {{ pendingReference }}</p>
       <p>Check the status of this request before trying to pay again.</p>
       <button class="checkout-form__submit" type="button" :disabled="isPaymentLoading" @click="checkPendingPayment">
@@ -19,7 +19,7 @@
 
     <div v-else-if="lines.length" class="checkout-page__layout">
       <form class="checkout-form" @submit.prevent="startPayment">
-        <fieldset>
+        <fieldset :disabled="checkoutFieldsDisabled">
           <legend>Contact</legend>
           <label>
             Email address
@@ -35,7 +35,7 @@
           </label>
         </fieldset>
 
-        <fieldset class="checkout-form__delivery-methods">
+        <fieldset class="checkout-form__delivery-methods" :disabled="checkoutFieldsDisabled">
           <legend>Delivery</legend>
           <label class="checkout-form__delivery-option">
             <input v-model="deliveryMethod" type="radio" value="nairobi-delivery" />
@@ -53,7 +53,7 @@
           </label>
         </fieldset>
 
-        <fieldset v-if="deliveryMethod === 'nairobi-delivery'">
+        <fieldset v-if="deliveryMethod === 'nairobi-delivery'" :disabled="checkoutFieldsDisabled">
           <legend>Nairobi address</legend>
           <label>
             Delivery address
@@ -78,7 +78,8 @@
         <button
           class="checkout-form__submit"
           type="submit"
-          :disabled="isPaymentButtonDisabled"
+          :disabled="!isPaymentLoading && isPaymentButtonDisabled"
+          :aria-disabled="isPaymentButtonDisabled"
           :aria-label="paymentButtonLabel"
         >
           <img
@@ -90,6 +91,10 @@
           />
           <span v-else>{{ paymentButtonLabel }}</span>
         </button>
+        <div v-if="paymentPending" class="checkout-form__payment-note">
+          <p v-if="pendingReference">Order {{ pendingReference }}</p>
+          <NuxtLink to="/contact">Contact support</NuxtLink>
+        </div>
       </form>
 
       <aside class="checkout-summary" aria-label="Order summary">
@@ -189,7 +194,7 @@ const customer = reactive({
 })
 const deliveryMethod = ref<'nairobi-delivery' | 'town-pickup'>('nairobi-delivery')
 const isPaymentLoading = ref(false)
-const isStartingPayment = ref(false)
+const startedPaymentHere = ref(false)
 const canResumeCheckout = ref(false)
 const {
   pendingReference, idempotencyKey, hasPendingCheckout,
@@ -223,19 +228,21 @@ const orderTotalKes = computed(() => subtotalKes.value + deliveryFeeKes.value)
 const deliverySummary = computed(() =>
   deliveryMethod.value === 'nairobi-delivery' ? 'Nairobi — KES 300' : 'Town pickup — Free',
 )
+const paymentPending = computed(() => hasPendingCheckout.value && !canResumeCheckout.value)
+const showPaymentRecovery = computed(() =>
+  paymentPending.value && (!startedPaymentHere.value || !lines.value.length),
+)
+const checkoutFieldsDisabled = computed(() => isPaymentLoading.value || paymentPending.value)
 const isPaymentButtonDisabled = computed(() =>
-  isPaymentLoading.value ||
-  hasMissingSizes.value ||
-  hasUnavailableSizes.value,
+  isPaymentLoading.value || (!paymentPending.value && (hasMissingSizes.value || hasUnavailableSizes.value)),
 )
 const showMpesaLogo = computed(
-  () =>
-    !isPaymentLoading.value &&
-    !hasMissingSizes.value &&
-    !hasUnavailableSizes.value &&
-    !pendingReference.value,
+  () => !isPaymentButtonDisabled.value && !paymentPending.value,
 )
 const paymentButtonLabel = computed(() => {
+  if (isPaymentLoading.value) return 'Waiting for M-Pesa confirmation...'
+  if (paymentPending.value) return 'Check payment status'
+
   if (hasMissingSizes.value) {
     return 'Select sizes in bag'
   }
@@ -244,11 +251,7 @@ const paymentButtonLabel = computed(() => {
     return 'Not in stock'
   }
 
-  if (isPaymentLoading.value) {
-    return 'Waiting for M-Pesa confirmation...'
-  }
-
-  return pendingReference.value ? 'Check payment status' : 'Pay with M-Pesa'
+  return 'Pay with M-Pesa'
 })
 
 const getLineColourValue = (line: { product: { colours: ProductColour[] }; colour?: string }) => {
@@ -292,14 +295,14 @@ const recoverPaymentStatus = (checkoutIdempotencyKey: string) =>
   })
 
 const completePayment = async (reference: string) => {
+  const navigationFailure = await router.push({ path: '/checkout/success', query: { reference } })
   clearCart()
   clearCheckoutSession()
-  await refreshNuxtData('anai-live-inventory-request')
   dismissNotification(checkoutToastId)
-  const navigationFailure = await router.push({ path: '/checkout/success', query: { reference } })
   if (!navigationFailure) {
     notify({ type: 'success', title: 'Payment confirmed', message: `Order ${reference}`, centered: true })
   }
+  await refreshNuxtData('anai-live-inventory-request')
 }
 
 const handlePaymentStatus = async (
@@ -344,7 +347,8 @@ const waitForPaymentConfirmation = async (reference: string) => {
 }
 
 const startPayment = async () => {
-  if (hasPendingCheckout.value && !canResumeCheckout.value) return checkPendingPayment()
+  if (isPaymentLoading.value) return
+  if (paymentPending.value) return checkPendingPayment()
 
   if (!lines.value.length) {
     showCheckoutFormError(
@@ -371,7 +375,7 @@ const startPayment = async () => {
   }
 
   isPaymentLoading.value = true
-  isStartingPayment.value = true
+  startedPaymentHere.value = true
   canResumeCheckout.value = false
 
   try {
@@ -393,7 +397,6 @@ const startPayment = async () => {
 
     pendingReference.value = payment.reference
     persistCheckoutSession()
-    isStartingPayment.value = false
     showCheckoutToast(createCheckoutNotice('check-phone'))
     await waitForPaymentConfirmation(payment.reference)
   } catch (error) {
@@ -405,7 +408,6 @@ const startPayment = async () => {
         const recoveredPayment = await recoverPaymentStatus(idempotencyKey.value)
         pendingReference.value = recoveredPayment.reference
         persistCheckoutSession()
-        isStartingPayment.value = false
 
         if (await handlePaymentStatus(recoveredPayment, recoveredPayment.reference)) {
           return
@@ -428,7 +430,6 @@ const startPayment = async () => {
     }))
     if (!paymentMayHaveStarted && (!recoveryIsNeeded || getCheckoutErrorStatus(error) === 404)) clearCheckoutSession()
   } finally {
-    isStartingPayment.value = false
     isPaymentLoading.value = false
   }
 }
@@ -602,7 +603,12 @@ h1 {
   object-fit: contain;
 }
 
-.checkout-form__submit:disabled {
+.checkout-form .checkout-form__submit {
+  min-block-size: 4.6rem;
+}
+
+.checkout-form__submit:disabled,
+.checkout-form__submit[aria-disabled='true'] {
   border-color: var(--colour-border);
   color: var(--colour-muted);
   background: var(--colour-border);

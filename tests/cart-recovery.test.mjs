@@ -20,25 +20,49 @@ const loadComposable = async (path, name, bindings) => {
   return Function(...Object.keys(bindings), stripTypeScriptTypes(source) + `\nreturn ${name}`)(...Object.values(bindings))
 }
 
-test('pending checkout remains actionable with an empty bag and no contact fields', async () => {
+const renderCheckout = async (state) => {
   const source = await readFile(new URL('../app/pages/checkout/index.vue', import.meta.url), 'utf8')
   const template = source.slice(source.indexOf('<template>') + 10, source.indexOf('</template>'))
   const render = Function('Vue', compile(template, { mode: 'function', prefixIdentifiers: true }).code)(Vue)
   const app = Vue.createSSRApp({
     render,
-    data: () => ({
-      isCartLoaded: true, hasPendingCheckout: true, canResumeCheckout: false, isStartingPayment: false, lines: [],
-      pendingReference: 'ANAI-1234567890123-ABCDEF12', isPaymentLoading: false,
-      checkPendingPayment: () => {},
-    }),
+    data: () => state,
     components: {
       NuxtLink: { render: () => Vue.h('a', 'Contact support') },
     },
   })
-  const html = await renderToString(app)
+  return renderToString(app)
+}
+
+test('pending checkout remains actionable with an empty bag and no contact fields', async () => {
+  const html = await renderCheckout({
+    isCartLoaded: true, showPaymentRecovery: true, lines: [],
+    pendingReference: 'ANAI-1234567890123-ABCDEF12', isPaymentLoading: false,
+    checkPendingPayment: () => {},
+  })
   assert.match(html, /Check payment status/)
   assert.match(html, /ANAI-1234567890123-ABCDEF12/)
   assert.doesNotMatch(html, /Your bag is empty|<form/)
+})
+
+test('a payment awaiting M-Pesa confirmation keeps the checkout form and order summary visible', async () => {
+  const product = products.fallbackProducts[0]
+  const html = await renderCheckout({
+    isCartLoaded: true, showPaymentRecovery: false, paymentPending: true,
+    checkoutFieldsDisabled: true, isPaymentLoading: true, isPaymentButtonDisabled: true,
+    paymentButtonLabel: 'Waiting for M-Pesa confirmation...', showMpesaLogo: false,
+    pendingReference: 'ANAI-1234567890123-ABCDEF12', startPayment: () => {},
+    customer: { email: '', name: '', phone: '' }, deliveryMethod: 'town-pickup',
+    lines: [{ key: '1', product, quantity: 1, lineTotalKes: 2200 }],
+    getProductImageUrlForColour: () => '', subtotalKes: 2200, orderTotalKes: 2200,
+    deliverySummary: 'Town pickup — Free',
+  })
+  assert.match(html, /<form class="checkout-form"/)
+  assert.match(html, /<fieldset disabled>/)
+  assert.match(html, /aria-disabled="true" aria-label="Waiting for M-Pesa confirmation/)
+  assert.match(html, /ANAI-1234567890123-ABCDEF12/)
+  assert.match(html, /aria-label="Order summary"/)
+  assert.doesNotMatch(html, /checkout-page__pending/)
 })
 
 test('refresh preserves a cart reserved by its pending order, then normal stock reconciliation resumes', async () => {
