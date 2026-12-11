@@ -8,7 +8,7 @@
       <p>Loading your bag…</p>
     </div>
 
-    <div v-else-if="hasPendingCheckout && !canResumeCheckout" class="checkout-page__pending" aria-live="polite">
+    <div v-else-if="hasPendingCheckout && !canResumeCheckout && !isStartingPayment" class="checkout-page__pending" aria-live="polite">
       <p v-if="pendingReference">Order {{ pendingReference }}</p>
       <p>Check the status of this request before trying to pay again.</p>
       <button class="checkout-form__submit" type="button" :disabled="isPaymentLoading" @click="checkPendingPayment">
@@ -189,6 +189,7 @@ const customer = reactive({
 })
 const deliveryMethod = ref<'nairobi-delivery' | 'town-pickup'>('nairobi-delivery')
 const isPaymentLoading = ref(false)
+const isStartingPayment = ref(false)
 const canResumeCheckout = ref(false)
 const {
   pendingReference, idempotencyKey, hasPendingCheckout,
@@ -370,6 +371,7 @@ const startPayment = async () => {
   }
 
   isPaymentLoading.value = true
+  isStartingPayment.value = true
   canResumeCheckout.value = false
 
   try {
@@ -391,6 +393,7 @@ const startPayment = async () => {
 
     pendingReference.value = payment.reference
     persistCheckoutSession()
+    isStartingPayment.value = false
     showCheckoutToast(createCheckoutNotice('check-phone'))
     await waitForPaymentConfirmation(payment.reference)
   } catch (error) {
@@ -402,6 +405,7 @@ const startPayment = async () => {
         const recoveredPayment = await recoverPaymentStatus(idempotencyKey.value)
         pendingReference.value = recoveredPayment.reference
         persistCheckoutSession()
+        isStartingPayment.value = false
 
         if (await handlePaymentStatus(recoveredPayment, recoveredPayment.reference)) {
           return
@@ -424,6 +428,7 @@ const startPayment = async () => {
     }))
     if (!paymentMayHaveStarted && (!recoveryIsNeeded || getCheckoutErrorStatus(error) === 404)) clearCheckoutSession()
   } finally {
+    isStartingPayment.value = false
     isPaymentLoading.value = false
   }
 }

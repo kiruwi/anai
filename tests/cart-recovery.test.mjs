@@ -27,7 +27,7 @@ test('pending checkout remains actionable with an empty bag and no contact field
   const app = Vue.createSSRApp({
     render,
     data: () => ({
-      isCartLoaded: true, hasPendingCheckout: true, canResumeCheckout: false, lines: [],
+      isCartLoaded: true, hasPendingCheckout: true, canResumeCheckout: false, isStartingPayment: false, lines: [],
       pendingReference: 'ANAI-1234567890123-ABCDEF12', isPaymentLoading: false,
       checkPendingPayment: () => {},
     }),
